@@ -15,7 +15,10 @@ from diskcache import Cache
 from grep_ast import TreeContext, filename_to_lang
 from pygments.lexers import guess_lexer_for_filename
 from pygments.token import Token
-from tree_sitter import QueryCursor
+try:
+    from tree_sitter import QueryCursor
+except Exception:
+    QueryCursor = None
 from tqdm import tqdm
 
 from aider.dump import dump
