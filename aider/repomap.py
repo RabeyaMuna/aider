@@ -300,10 +300,13 @@ class RepoMap:
 
             # Run the tags queries
             query = language.query(query_scm)
-            try:
-                cursor = QueryCursor(query)
-                captures = cursor.captures(tree.root_node)
-            except AttributeError:
+            if QueryCursor is not None:
+                try:
+                    cursor = QueryCursor(query)
+                    captures = cursor.captures(tree.root_node)
+                except Exception:
+                    captures = query.captures(tree.root_node)
+            else:
                 captures = query.captures(tree.root_node)
 
             saw = set()
