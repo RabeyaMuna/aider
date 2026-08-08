@@ -15,6 +15,7 @@ from diskcache import Cache
 from grep_ast import TreeContext, filename_to_lang
 from pygments.lexers import guess_lexer_for_filename
 from pygments.token import Token
+from tree_sitter import QueryCursor
 from tqdm import tqdm
 
 from aider.dump import dump
@@ -284,7 +285,11 @@ class RepoMap:
 
         # Run the tags queries
         query = language.query(query_scm)
-        captures = query.captures(tree.root_node)
+        try:
+            cursor = QueryCursor(query)
+            captures = cursor.captures(tree.root_node)
+        except AttributeError:
+            captures = query.captures(tree.root_node)
 
         saw = set()
         if USING_TSL_PACK:
