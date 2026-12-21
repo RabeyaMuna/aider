@@ -36,5 +36,6 @@ jobs:
     - name: Run tests
       env:
         AIDER_ANALYTICS: false
+        LITELLM_LOCAL_MODEL_COST_MAP: 'True'   # use the model list bundled with the pinned litellm, not today's online one
       run: |
         pytest
