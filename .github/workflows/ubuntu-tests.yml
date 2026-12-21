@@ -33,8 +33,18 @@ jobs:
         pip install pytest
         pip install .
 
+    # aider and litellm download the *current* model list from litellm's GitHub main at runtime;
+    # models these tests use (gpt-4-32k, gpt-4-vision-preview, ...) have since been removed from it.
+    # Use the model list bundled with the pinned litellm instead (aider's cache is valid for 24h).
+    - name: Use model metadata from the pinned litellm
+      run: |
+        mkdir -p ~/.aider/caches
+        python -c "import importlib.resources as r, shutil, os; shutil.copy(r.files('litellm') / 'model_prices_and_context_window_backup.json', os.path.expanduser('~/.aider/caches/model_prices_and_context_window.json'))"
+
     - name: Run tests
       env:
         AIDER_ANALYTICS: false
+        LITELLM_LOCAL_MODEL_COST_MAP: 'True'
       run: |
         pytest
+      
