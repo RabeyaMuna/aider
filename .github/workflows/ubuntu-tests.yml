@@ -17,7 +17,8 @@ jobs:
     - name: Set up Python ${{ matrix.python-version }}
       uses: actions/setup-python@v5
       with:
-        python-version: ${{ matrix.python-version }}
+        # the Python patch release of the code's date, not today's newest
+        python-version: ${{ fromJSON('{"3.10":"3.10.18","3.11":"3.11.13","3.12":"3.12.11"}')[format('{0}', matrix.python-version)] }}
 
     - name: Install system dependencies
       run: |
@@ -28,23 +29,18 @@ jobs:
       run: pulseaudio --start
 
     - name: Install dependencies
+      env:
+        # pytest and any unpinned packages resolve as of the code's date
+        PIP_UPLOADED_PRIOR_TO: '2025-06-25T11:57:04Z'
       run: |
         python -m pip install --upgrade pip
         pip install pytest
         pip install .
 
-    # aider and litellm download the *current* model list from litellm's GitHub main at runtime;
-    # models these tests use (gpt-4-32k, gpt-4-vision-preview, ...) have since been removed from it.
-    # Use the model list bundled with the pinned litellm instead (aider's cache is valid for 24h).
-    - name: Use model metadata from the pinned litellm
-      run: |
-        mkdir -p ~/.aider/caches
-        python -c "import importlib.resources as r, shutil, os; shutil.copy(r.files('litellm') / 'model_prices_and_context_window_backup.json', os.path.expanduser('~/.aider/caches/model_prices_and_context_window.json'))"
-
     - name: Run tests
       env:
         AIDER_ANALYTICS: false
+        # use the model list bundled with the pinned litellm, not the live one it downloads at import
         LITELLM_LOCAL_MODEL_COST_MAP: 'True'
       run: |
         pytest
-      
