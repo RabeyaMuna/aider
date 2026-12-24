@@ -28,13 +28,109 @@ jobs:
       run: pulseaudio --start
 
     - name: Install dependencies
+      env:
+        # install the packages as published at the code's date: tree-sitter-c-sharp 0.23.1 has since got a
+        # rebuilt wheel that breaks test_language_csharp, and pytest is unpinned
+        PIP_UPLOADED_PRIOR_TO: '2025-05-08T01:27:35Z'
       run: |
         python -m pip install --upgrade pip
         pip install pytest
         pip install .
 
+    - name: Serve example.com and self-signed.badssl.com as they were at the code's date
+      # tests/scrape load two live sites: https://example.com, expecting its page of the time (title "Example Domain"),
+      # which IANA has since replaced; and https://self-signed.badssl.com, whose certificate must be rejected unless
+      # SSL verification is off, and which now often fails to load in time from GitHub's runners.
+      # Serve both on this runner only: example.com with a certificate that Chromium (Playwright) and httpx trust
+      # here, and self-signed.badssl.com with a self-signed certificate that nothing trusts, as on the real site.
+      run: |
+        d="$RUNNER_TEMP/test-sites"; mkdir -p "$d"; cd "$d"
+        cat > example.html <<'HTML'
+        <!doctype html>
+        <html>
+        <head>
+            <title>Example Domain</title>
+            <meta charset="utf-8" />
+            <meta http-equiv="Content-type" content="text/html; charset=utf-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1" />
+        </head>
+        <body>
+        <div>
+            <h1>Example Domain</h1>
+            <p>This domain is for use in illustrative examples in documents. You may use this
+            domain in literature without prior coordination or asking for permission.</p>
+            <p><a href="https://www.iana.org/domains/example">More information...</a></p>
+        </div>
+        </body>
+        </html>
+        HTML
+        cat > badssl.html <<'HTML'
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>self-signed.badssl.com</title>
+        </head>
+        <body>
+        <div id="content">
+          <h1 style="font-size: 12vw;">
+            self-signed.<br>badssl.com
+          </h1>
+        </div>
+        </body>
+        </html>
+        HTML
+        openssl req -x509 -newkey rsa:2048 -nodes -days 3 -subj "/CN=local example.com CA" -keyout ca.key -out ca.pem 2>/dev/null
+        openssl req -newkey rsa:2048 -nodes -subj "/CN=example.com" -keyout key.pem -out req.csr 2>/dev/null
+        printf 'subjectAltName=DNS:example.com,DNS:www.example.com\nextendedKeyUsage=serverAuth\n' > ext.cnf
+        openssl x509 -req -in req.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 3 -extfile ext.cnf -out cert.pem 2>/dev/null
+        openssl req -x509 -newkey rsa:2048 -nodes -days 3 -subj "/CN=*.badssl.com" \
+          -addext "subjectAltName=DNS:*.badssl.com,DNS:badssl.com" -keyout badssl.key -out badssl.pem 2>/dev/null
+        cat > serve.py <<'PY'
+        import http.server, ssl
+        pages = {"self-signed.badssl.com": open("badssl.html", "rb").read()}
+        example = open("example.html", "rb").read()
+        class H(http.server.BaseHTTPRequestHandler):
+            def _head(self):
+                self.page = pages.get((self.headers.get("Host") or "").split(":")[0], example)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=UTF-8")
+                self.send_header("Content-Length", str(len(self.page)))
+                self.end_headers()
+            def do_HEAD(self): self._head()
+            def do_GET(self): self._head(); self.wfile.write(self.page)
+            def log_message(self, *a): pass
+        def context(cert, key):
+            c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain(cert, key); return c
+        main, badssl = context("cert.pem", "key.pem"), context("badssl.pem", "badssl.key")
+        def pick(sock, name, _):
+            if name and name.endswith("badssl.com"):
+                sock.context = badssl
+        main.sni_callback = pick
+        s = http.server.ThreadingHTTPServer(("127.0.0.1", 443), H)
+        s.socket = main.wrap_socket(s.socket, server_side=True)
+        s.serve_forever()
+        PY
+        sudo sh -c "nohup python3 serve.py > serve.log 2>&1 &"
+        echo "127.0.0.1 example.com www.example.com self-signed.badssl.com" | sudo tee -a /etc/hosts > /dev/null
+        # Chromium reads the NSS store; httpx and requests read the bundle in SSL_CERT_FILE / REQUESTS_CA_BUNDLE.
+        # Only the example.com CA is added: the self-signed.badssl.com certificate stays untrusted.
+        sudo apt-get install -y -q libnss3-tools > /dev/null
+        mkdir -p "$HOME/.pki/nssdb"
+        [ -f "$HOME/.pki/nssdb/cert9.db" ] || certutil -d "sql:$HOME/.pki/nssdb" -N --empty-password
+        certutil -d "sql:$HOME/.pki/nssdb" -A -t "C,," -n "local example.com CA" -i ca.pem
+        cat "$(python -c 'import certifi; print(certifi.where())')" ca.pem > ca-bundle.pem
+        echo "SSL_CERT_FILE=$d/ca-bundle.pem" >> "$GITHUB_ENV"
+        echo "REQUESTS_CA_BUNDLE=$d/ca-bundle.pem" >> "$GITHUB_ENV"
+        sleep 1
+        curl -fsS --cacert ca.pem https://example.com/ | grep -q '<title>Example Domain</title>'
+        curl -fsSk https://self-signed.badssl.com/ | grep -q 'self-signed'
+        ! curl -fsS --cacert ca-bundle.pem https://self-signed.badssl.com/ > /dev/null 2>&1
+
     - name: Run tests
       env:
         AIDER_ANALYTICS: false
+        # use the model list bundled with the pinned litellm, not the live one it downloads at import
+        LITELLM_LOCAL_MODEL_COST_MAP: 'True'
       run: |
         pytest
