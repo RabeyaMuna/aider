@@ -35,6 +35,7 @@ jobs:
       run: |
         python -m pip install --upgrade pip
         pip install pytest
+        pip install pytest-rerunfailures
         pip install .
 
     - name: Serve example.com as it was at the code's date
@@ -98,6 +99,10 @@ jobs:
     - name: Run tests
       env:
         AIDER_ANALYTICS: false
+        # test_scrape_self_signed_ssl loads the live self-signed.badssl.com, which sometimes fails to load in time
+        # ("page is navigating") or drops the connection. Retry a test only on those transient errors;
+        # every other failure still fails at once.
+        PYTEST_ADDOPTS: '--reruns 3 --reruns-delay 10 --only-rerun "page is navigating" --only-rerun "net::ERR_CONNECTION_RESET" --only-rerun "net::ERR_CONNECTION_CLOSED" --only-rerun "net::ERR_TIMED_OUT" --only-rerun "Timeout [0-9]+ms exceeded"'
         # use the model list bundled with the pinned litellm, not the live one it downloads at import
         LITELLM_LOCAL_MODEL_COST_MAP: 'True'
       run: |
